@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Archive,
   FolderPlus,
   HardDrive,
   Layers,
@@ -28,6 +29,7 @@ interface SidebarProps {
   onOpenFolderUpload: () => void;
   onScanSystemFonts: () => void;
   onOpenWindowsModal: () => void;
+  onOpenBackupModal: () => void;
   systemScanStatus: string | null;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -47,6 +49,7 @@ export function Sidebar({
   onOpenFolderUpload,
   onScanSystemFonts,
   onOpenWindowsModal,
+  onOpenBackupModal,
   systemScanStatus,
   mobileOpen,
   onCloseMobile,
@@ -59,7 +62,9 @@ export function Sidebar({
     (f) => f.source === 'uploaded' || f.source === 'system' || f.source === 'windows'
   ).length;
   const favCount = fonts.filter((f) => f.favorite).length;
-  const prefixedCount = fonts.filter((f) => f.prefix.trim().length > 0).length;
+  const prefixedCount = fonts.filter(
+    (f) => f.prefix.trim().length > 0 || (f.suffix ?? '').trim().length > 0
+  ).length;
 
   const handleAddCategory = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,7 +80,7 @@ export function Sidebar({
     { id: 'all', label: 'همه فونت‌ها', count: fonts.length, icon: Layers },
     { id: 'local', label: 'فونت‌های سیستم و من', count: localCount, icon: HardDrive },
     { id: 'favorites', label: 'منتخب‌ها', count: favCount, icon: Star },
-    { id: 'prefixed', label: 'دارای پیشوند فتوشاپ', count: prefixedCount, icon: Tag },
+    { id: 'prefixed', label: 'دارای پیشوند یا پسوند', count: prefixedCount, icon: Tag },
   ];
 
   const content = (
@@ -269,7 +274,22 @@ export function Sidebar({
 
         <button
           type="button"
-          onClick={onOpenWindowsModal}
+          onClick={() => {
+            onOpenBackupModal();
+            onCloseMobile();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
+        >
+          <Archive className="w-4 h-4 text-zinc-500 shrink-0" aria-hidden="true" />
+          <span className="truncate">پشتیبان‌گیری و بازیابی</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenWindowsModal();
+            onCloseMobile();
+          }}
           className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
         >
           <Monitor className="w-4 h-4 text-zinc-500 shrink-0" aria-hidden="true" />

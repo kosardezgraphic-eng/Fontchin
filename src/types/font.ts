@@ -47,6 +47,8 @@ export interface FontItem {
   categoryIds: string[];
   /** Photoshop display-name prefix (e.g. "[تیتر] " or "★ " or "#FA_") */
   prefix: string;
+  /** Photoshop display-name suffix (e.g. " [تیتر]" or " - FA" or " _Titr") */
+  suffix?: string;
   /** Available CSS weights for preview */
   weights: number[];
   /** Favorite flag */

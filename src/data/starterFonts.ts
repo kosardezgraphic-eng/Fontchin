@@ -41,6 +41,15 @@ export const PREFIX_PRESETS: { label: string; value: string; hint: string }[] = 
   { label: 'پروژه فعال', value: '@Work ', hint: 'پیدا کردن آنی فونت‌های پروژه جاری' },
 ];
 
+export const SUFFIX_PRESETS: { label: string; value: string; hint: string }[] = [
+  { label: 'جستجوی فارسی', value: ' - FA', hint: 'با تایپ FA در جستجوی فتوشاپ همه فونت‌های فارسی پیدا می‌شوند' },
+  { label: 'تیتر (لاتین)', value: ' - Titr', hint: 'با تایپ Titr در فتوشاپ فونت‌های تیتر نمایش داده می‌شوند' },
+  { label: 'متن (لاتین)', value: ' - Matn', hint: 'با تایپ Matn در فتوشاپ فونت‌های متنی نمایش داده می‌شوند' },
+  { label: 'تیتر (فارسی)', value: ' [تیتر]', hint: 'افزودن برچسب فارسی به انتهای نام فونت' },
+  { label: 'لوگو و برند', value: ' - Logo', hint: 'با تایپ Logo فونت‌های برگزیده برندینگ ظاهر می‌شوند' },
+  { label: 'پروژه فعال', value: ' - Work', hint: 'فیلتر سریع فونت‌های پروژه فعلی در فتوشاپ' },
+];
+
 export const STARTER_FONTS: FontItem[] = [
   {
     id: 'builtin-vazirmatn',

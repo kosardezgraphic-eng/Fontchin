@@ -8,12 +8,13 @@ import {
   FolderOpen,
   Monitor,
   RotateCcw,
+  Search,
   Sparkles,
   Upload,
 } from 'lucide-react';
-import { PREFIX_PRESETS } from '../data/starterFonts';
+import { PREFIX_PRESETS, SUFFIX_PRESETS } from '../data/starterFonts';
 import type { FontCategory, FontItem, PrefixExportOptions } from '../types/font';
-import { formatPrefixWithBase, makePostScriptSafeName } from '../utils/sfntNamePatcher';
+import { formatAffixedName, makePostScriptSafeName } from '../utils/sfntNamePatcher';
 
 interface PrefixStudioViewProps {
   fonts: FontItem[];
@@ -27,8 +28,8 @@ interface PrefixStudioViewProps {
   onToggleSelect: (id: string) => void;
   onSelectAll: (ids: string[]) => void;
   onClearSelection: () => void;
-  onUpdateFontPrefix: (id: string, prefix: string) => void;
-  onBatchApplyPrefix: (ids: string[], prefix: string) => void;
+  onUpdateFontAffix: (id: string, prefix: string, suffix: string) => void;
+  onBatchApplyAffix: (ids: string[], patch: { prefix?: string; suffix?: string }) => void;
   onApplyCategoryPrefixesToAll: () => void;
   onExportSingle: (font: FontItem) => void;
   onExportBatchZip: (fontsToExport: FontItem[]) => void;
@@ -38,6 +39,8 @@ interface PrefixStudioViewProps {
   onOpenUpload: () => void;
   onOpenFolderUpload: () => void;
 }
+
+type AffixMode = 'suffix' | 'prefix' | 'both';
 
 export function PrefixStudioView({
   fonts,
@@ -51,8 +54,8 @@ export function PrefixStudioView({
   onToggleSelect,
   onSelectAll,
   onClearSelection,
-  onUpdateFontPrefix,
-  onBatchApplyPrefix,
+  onUpdateFontAffix,
+  onBatchApplyAffix,
   onApplyCategoryPrefixesToAll,
   onExportSingle,
   onExportBatchZip,
@@ -62,14 +65,19 @@ export function PrefixStudioView({
   onOpenUpload,
   onOpenFolderUpload,
 }: PrefixStudioViewProps) {
+  const [affixMode, setAffixMode] = useState<AffixMode>('suffix');
   const [batchPrefix, setBatchPrefix] = useState('[FA] ');
+  const [batchSuffix, setBatchSuffix] = useState(' - FA');
   const [tableFilter, setTableFilter] = useState<'all' | 'prefixed' | 'uploaded'>('all');
   const [simMode, setSimMode] = useState<'after' | 'before'>('after');
   const [simSearch, setSimSearch] = useState('');
 
+  const hasAnyTag = (f: FontItem) =>
+    f.prefix.trim().length > 0 || (f.suffix ?? '').trim().length > 0;
+
   const filteredFonts = useMemo(() => {
     if (tableFilter === 'prefixed') {
-      return fonts.filter((f) => f.prefix.trim().length > 0);
+      return fonts.filter(hasAnyTag);
     }
     if (tableFilter === 'uploaded') {
       return fonts.filter((f) => f.source === 'uploaded' || f.source === 'windows');
@@ -77,11 +85,11 @@ export function PrefixStudioView({
     return fonts;
   }, [fonts, tableFilter]);
 
-  const patchablePrefixedFonts = useMemo(
+  const patchableTaggedFonts = useMemo(
     () =>
       fonts.filter(
         (f) =>
-          f.prefix.trim().length > 0 &&
+          hasAnyTag(f) &&
           (f.source === 'uploaded' || f.source === 'windows' || Boolean(f.binaryUrl)) &&
           (f.format === 'ttf' || f.format === 'otf')
       ),
@@ -97,30 +105,40 @@ export function PrefixStudioView({
           (f.format === 'ttf' || f.format === 'otf')
       );
     }
-    return patchablePrefixedFonts;
-  }, [fonts, selectedIds, patchablePrefixedFonts]);
+    return patchableTaggedFonts;
+  }, [fonts, selectedIds, patchableTaggedFonts]);
 
   const selectedNativeWindowsFonts = useMemo(
     () => selectedExportableFonts.filter((f) => f.source === 'windows' && Boolean(f.windowsPath)),
     [selectedExportableFonts]
   );
 
-  // Simulated Adobe Photoshop alphabetical font menu
+  // Unique active prefixes/suffixes for quick-click Photoshop search testing
+  const activeSearchTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const f of fonts) {
+      if (f.prefix.trim()) tags.add(f.prefix.trim());
+      if ((f.suffix ?? '').trim()) tags.add((f.suffix ?? '').trim());
+    }
+    return Array.from(tags).slice(0, 6);
+  }, [fonts]);
+
+  // Simulated Adobe Photoshop alphabetical font menu with live substring search
   const photoshopMenuItems = useMemo(() => {
     const standardSystemMocks = [
-      { id: 'ps-arial', label: 'Arial', fileName: 'arial.ttf', isUserFont: false, cssFamily: 'sans-serif', isPrefixed: false },
-      { id: 'ps-calibri', label: 'Calibri', fileName: 'calibri.ttf', isUserFont: false, cssFamily: 'sans-serif', isPrefixed: false },
-      { id: 'ps-helvetica', label: 'Helvetica Neue', fileName: 'HelveticaNeue.ttf', isUserFont: false, cssFamily: 'sans-serif', isPrefixed: false },
-      { id: 'ps-montserrat', label: 'Montserrat', fileName: 'Montserrat-Regular.ttf', isUserFont: false, cssFamily: 'sans-serif', isPrefixed: false },
-      { id: 'ps-tahoma', label: 'Tahoma', fileName: 'tahoma.ttf', isUserFont: false, cssFamily: 'sans-serif', isPrefixed: false },
-      { id: 'ps-times', label: 'Times New Roman', fileName: 'times.ttf', isUserFont: false, cssFamily: 'serif', isPrefixed: false },
+      { id: 'ps-arial', label: 'Arial', fileName: 'arial.ttf', isUserFont: false, cssFamily: 'sans-serif', isTagged: false },
+      { id: 'ps-calibri', label: 'Calibri', fileName: 'calibri.ttf', isUserFont: false, cssFamily: 'sans-serif', isTagged: false },
+      { id: 'ps-helvetica', label: 'Helvetica Neue', fileName: 'HelveticaNeue.ttf', isUserFont: false, cssFamily: 'sans-serif', isTagged: false },
+      { id: 'ps-montserrat', label: 'Montserrat', fileName: 'Montserrat-Regular.ttf', isUserFont: false, cssFamily: 'sans-serif', isTagged: false },
+      { id: 'ps-tahoma', label: 'Tahoma', fileName: 'tahoma.ttf', isUserFont: false, cssFamily: 'sans-serif', isTagged: false },
+      { id: 'ps-times', label: 'Times New Roman', fileName: 'times.ttf', isUserFont: false, cssFamily: 'serif', isTagged: false },
     ];
 
     const mappedUserFonts = fonts.map((f) => {
-      const hasPrefix = f.prefix.trim().length > 0;
+      const tagged = hasAnyTag(f);
       const label =
-        simMode === 'after' && hasPrefix
-          ? formatPrefixWithBase(f.prefix, f.originalFamily, exportOptions.autoSpace)
+        simMode === 'after' && tagged
+          ? formatAffixedName(f.originalFamily, f.prefix, f.suffix ?? '', exportOptions.autoSpace)
           : f.originalFamily;
       return {
         id: f.id,
@@ -128,7 +146,7 @@ export function PrefixStudioView({
         fileName: f.fileName,
         isUserFont: true,
         cssFamily: f.cssFamily,
-        isPrefixed: simMode === 'after' && hasPrefix,
+        isTagged: simMode === 'after' && tagged,
       };
     });
 
@@ -136,7 +154,7 @@ export function PrefixStudioView({
     combined.sort((a, b) => a.label.localeCompare(b.label, 'en'));
 
     if (!simSearch.trim()) return combined;
-    const q = simSearch.toLowerCase();
+    const q = simSearch.trim().toLowerCase();
     return combined.filter((item) => item.label.toLowerCase().includes(q));
   }, [fonts, simMode, simSearch, exportOptions.autoSpace]);
 
@@ -146,6 +164,16 @@ export function PrefixStudioView({
   const targetIdsForBatch =
     selectedIds.length > 0 ? selectedIds : filteredFonts.map((f) => f.id);
 
+  const handleApplyBatch = () => {
+    if (affixMode === 'suffix') {
+      onBatchApplyAffix(targetIdsForBatch, { suffix: batchSuffix });
+    } else if (affixMode === 'prefix') {
+      onBatchApplyAffix(targetIdsForBatch, { prefix: batchPrefix });
+    } else {
+      onBatchApplyAffix(targetIdsForBatch, { prefix: batchPrefix, suffix: batchSuffix });
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 md:px-6 py-6 space-y-6">
       {/* Top Explanation & Export Action Bar */}
@@ -153,14 +181,12 @@ export function PrefixStudioView({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
             <h1 className="text-lg font-bold text-zinc-950 dark:text-zinc-50">
-              استودیو پیشوند نمایشی فتوشاپ و ایلاستریتور
+              استودیو پیشوند و پسوند نمایشی فتوشاپ
             </h1>
             <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-              نام فایل اصلی فونت روی سیستم بدون تغییر می‌ماند (مثلاً{' '}
-              <span className="font-mono-code text-zinc-800 dark:text-zinc-200" dir="ltr">
-                Vazirmatn-Regular.ttf
-              </span>
-              )، اما فقط جدول داخلی <span className="font-mono-code">name</span> فایل اصلاح می‌شود تا در منوی فونت فتوشاپ، ایلاستریتور و فیگما با پیشوند دلخواه شما نمایش داده شود. همه جداول حروف‌چینی فارسی (GSUB/GPOS) دست‌نخورده حفظ می‌شوند.
+              نام فایل اصلی فونت روی دیسک ثابت می‌ماند، اما جداول داخلی{' '}
+              <span className="font-mono-code">nameID 1 / 3 / 4 / 6 / 16</span> طوری به‌روزرسانی می‌شوند که با تایپ{' '}
+              <strong className="text-zinc-900 dark:text-zinc-100">پسوند یا پیشوند دلخواه</strong> در جستجوی فونت فتوشاپ و ایلاستریتور، بلافاصله همین فونت‌ها را پیدا کنید. کش فونت ادوبی (<span className="font-mono-code">AdobeFnt*.lst</span>) هم خودکار نوسازی می‌شود.
             </p>
           </div>
 
@@ -229,57 +255,104 @@ export function PrefixStudioView({
 
       {/* Main Two-Column Studio Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Main Column: Batch Prefix Controls + Mapping Table */}
+        {/* Main Column: Batch Prefix/Suffix Controls + Mapping Table */}
         <div className="xl:col-span-8 space-y-5">
-          {/* Batch Prefix Composer */}
+          {/* Batch Affix Composer */}
           <div className="bg-white dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 rounded-xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                تنظیم پیشوند گروهی
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center p-0.5 bg-zinc-100 dark:bg-zinc-800 rounded-lg text-xs">
+                {(
+                  [
+                    { id: 'suffix', label: 'افزودن پسوند (انتهای نام)' },
+                    { id: 'prefix', label: 'افزودن پیشوند (ابتدای نام)' },
+                    { id: 'both', label: 'هر دو همزمان' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setAffixMode(m.id)}
+                    className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      affixMode === m.id
+                        ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white font-medium shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
               <button
                 type="button"
                 onClick={onApplyCategoryPrefixesToAll}
                 className="inline-flex items-center gap-1.5 text-xs text-[#1D4ED8] dark:text-[#60A5FA] hover:underline cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>اعمال خودکار پیشوند هر دسته‌بندی به فونت‌هایش</span>
+                <span>اعمال خودکار برچسب هر دسته‌بندی</span>
               </button>
             </div>
 
-            {/* Quick Presets */}
+            {/* Quick Presets based on selected mode */}
             <div className="flex flex-wrap items-center gap-2">
-              {PREFIX_PRESETS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => setBatchPrefix(preset.value)}
-                  title={preset.hint}
-                  className={`px-3 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer ${
-                    batchPrefix === preset.value
-                      ? 'bg-[#1D4ED8]/10 border-[#1D4ED8] text-[#1D4ED8] dark:text-[#60A5FA] font-medium'
-                      : 'border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800'
-                  }`}
-                >
-                  <span className="font-mono-code ml-1.5">{preset.value.trim()}</span>
-                  <span className="text-zinc-400 dark:text-zinc-500">·</span>
-                  <span className="mr-1.5">{preset.label}</span>
-                </button>
-              ))}
+              {(affixMode === 'prefix' ? PREFIX_PRESETS : SUFFIX_PRESETS).map((preset) => {
+                const isSelected =
+                  affixMode === 'prefix'
+                    ? batchPrefix === preset.value
+                    : batchSuffix === preset.value;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      affixMode === 'prefix'
+                        ? setBatchPrefix(preset.value)
+                        : setBatchSuffix(preset.value)
+                    }
+                    title={preset.hint}
+                    className={`px-3 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#1D4ED8]/10 border-[#1D4ED8] text-[#1D4ED8] dark:text-[#60A5FA] font-medium'
+                        : 'border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    <span className="font-mono-code ml-1.5" dir="ltr">
+                      {preset.value.trim()}
+                    </span>
+                    <span className="text-zinc-400 dark:text-zinc-500">·</span>
+                    <span className="mr-1.5">{preset.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Custom Prefix Input + Apply Action */}
+            {/* Custom Inputs + Apply Action */}
             <div className="flex flex-wrap items-center gap-2.5">
-              <input
-                type="text"
-                value={batchPrefix}
-                onChange={(e) => setBatchPrefix(e.target.value)}
-                placeholder="پیشوند دلخواه (مثلاً ★ یا [تیتر] یا 01- یا #FA_)"
-                className="flex-1 min-w-[200px] h-10 px-3.5 text-sm bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:border-[#1D4ED8]"
-              />
+              {(affixMode === 'prefix' || affixMode === 'both') && (
+                <input
+                  type="text"
+                  value={batchPrefix}
+                  onChange={(e) => setBatchPrefix(e.target.value)}
+                  placeholder="پیشوند ابتدا (مثلاً [FA] یا ★)"
+                  aria-label="پیشوند گروهی"
+                  className="flex-1 min-w-[160px] h-10 px-3.5 text-sm bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:border-[#1D4ED8]"
+                />
+              )}
+
+              {(affixMode === 'suffix' || affixMode === 'both') && (
+                <input
+                  type="text"
+                  value={batchSuffix}
+                  onChange={(e) => setBatchSuffix(e.target.value)}
+                  placeholder="پسوند انتها برای جستجو در فتوشاپ (مثلاً - FA یا - Titr یا [تیتر])"
+                  aria-label="پسوند گروهی"
+                  className="flex-1 min-w-[200px] h-10 px-3.5 text-sm bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:border-[#1D4ED8]"
+                />
+              )}
+
               <button
                 type="button"
-                onClick={() => onBatchApplyPrefix(targetIdsForBatch, batchPrefix)}
+                onClick={handleApplyBatch}
                 disabled={targetIdsForBatch.length === 0}
                 className="h-10 px-4 text-xs font-medium text-white bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
               >
@@ -287,16 +360,30 @@ export function PrefixStudioView({
                   ? `اعمال به ${selectedIds.length.toLocaleString('fa-IR')} فونت انتخاب‌شده`
                   : `اعمال به ${filteredFonts.length.toLocaleString('fa-IR')} فونت فهرست`}
               </button>
+
               <button
                 type="button"
-                onClick={() => onBatchApplyPrefix(targetIdsForBatch, '')}
+                onClick={() => onBatchApplyAffix(targetIdsForBatch, { prefix: '', suffix: '' })}
                 disabled={targetIdsForBatch.length === 0}
-                title="پاک کردن پیشوند فونت‌های انتخاب‌شده"
+                title="حذف پیشوند و پسوند فونت‌های انتخاب‌شده"
                 className="h-10 px-3 text-xs text-zinc-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 border border-zinc-200 dark:border-zinc-700 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>بازگردانی به نام اصلی</span>
               </button>
+            </div>
+
+            {/* Live Example Preview */}
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 flex flex-wrap items-center gap-2">
+              <span>مثال خروجی قابل جستجو در فتوشاپ:</span>
+              <span className="font-mono-code font-medium text-[#1D4ED8] dark:text-[#60A5FA]" dir="ltr">
+                {formatAffixedName(
+                  'Vazirmatn',
+                  affixMode === 'suffix' ? '' : batchPrefix,
+                  affixMode === 'prefix' ? '' : batchSuffix,
+                  exportOptions.autoSpace
+                )}
+              </span>
             </div>
 
             {/* Technical Safety Options */}
@@ -310,7 +397,7 @@ export function PrefixStudioView({
                   }
                   className="rounded border-zinc-300 text-[#1D4ED8] focus:ring-[#1D4ED8]"
                 />
-                <span>حفظ دقیق نام فایل اصلی روی دیسک (توصیه‌شده)</span>
+                <span>حفظ دقیق نام فایل اصلی روی دیسک</span>
               </label>
 
               <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -322,7 +409,7 @@ export function PrefixStudioView({
                   }
                   className="rounded border-zinc-300 text-[#1D4ED8] focus:ring-[#1D4ED8]"
                 />
-                <span>اصلاح ایمن نام PostScript (سازگاری PDF و Adobe)</span>
+                <span>ساخت شناسه یکتا و PostScript (جلوگیری از تداخل با فونت قبلی در فتوشاپ)</span>
               </label>
 
               <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -334,7 +421,7 @@ export function PrefixStudioView({
                   }
                   className="rounded border-zinc-300 text-[#1D4ED8] focus:ring-[#1D4ED8]"
                 />
-                <span>فاصله خودکار بعد از پیشوند</span>
+                <span>فاصله خودکار</span>
               </label>
 
               {!isNativeWindows && (
@@ -347,7 +434,7 @@ export function PrefixStudioView({
                     }
                     className="rounded border-zinc-300 text-[#1D4ED8] focus:ring-[#1D4ED8]"
                   />
-                  <span>افزودن نصاب تک‌کلیک ویندوز (Install-In-Windows.bat) به ZIP</span>
+                  <span>نصاب تک‌کلیک ویندوز + پاکسازی کش فتوشاپ (Install-In-Windows.bat)</span>
                 </label>
               )}
             </div>
@@ -362,7 +449,7 @@ export function PrefixStudioView({
                     { id: 'all', label: `همه (${fonts.length.toLocaleString('fa-IR')})` },
                     {
                       id: 'prefixed',
-                      label: `پیشونددار (${fonts.filter((f) => f.prefix.trim()).length.toLocaleString('fa-IR')})`,
+                      label: `تگ‌دار (${fonts.filter(hasAnyTag).length.toLocaleString('fa-IR')})`,
                     },
                     {
                       id: 'uploaded',
@@ -418,18 +505,25 @@ export function PrefixStudioView({
                         {allFilteredSelected && <Check className="w-3 h-3" strokeWidth={2.5} />}
                       </button>
                     </th>
-                    <th className="py-2.5 px-3">نام فایل اصلی (ثابت)</th>
-                    <th className="py-2.5 px-3">پیشوند نمایشی</th>
-                    <th className="py-2.5 px-3">نام جدید در فتوشاپ</th>
-                    <th className="py-2.5 pl-4 pr-2 text-left">دانلود</th>
+                    <th className="py-2.5 px-3">فونت و نام فایل اصلی (ثابت)</th>
+                    <th className="py-2.5 px-2">پیشوند</th>
+                    <th className="py-2.5 px-2">پسوند</th>
+                    <th className="py-2.5 px-3">نام قابل جستجو در فتوشاپ</th>
+                    <th className="py-2.5 pl-4 pr-2 text-left">عملیات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs">
                   {filteredFonts.map((font) => {
                     const isSelected = selectedIds.includes(font.id);
-                    const hasPrefix = font.prefix.trim().length > 0;
-                    const newPsDisplay = hasPrefix
-                      ? formatPrefixWithBase(font.prefix, font.originalFamily, exportOptions.autoSpace)
+                    const fontSuffix = font.suffix ?? '';
+                    const tagged = hasAnyTag(font);
+                    const newPsDisplay = tagged
+                      ? formatAffixedName(
+                          font.originalFamily,
+                          font.prefix,
+                          fontSuffix,
+                          exportOptions.autoSpace
+                        )
                       : font.originalFamily;
                     const canExport =
                       (font.source === 'uploaded' || font.source === 'windows' || Boolean(font.binaryUrl)) &&
@@ -466,7 +560,7 @@ export function PrefixStudioView({
                           </div>
                           <div className="font-mono-code text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 flex items-center gap-1.5" dir="ltr">
                             <FileCheck2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-                            <span className="truncate max-w-[180px]">{font.fileName}</span>
+                            <span className="truncate max-w-[160px]">{font.fileName}</span>
                           </div>
                           {catHint && (
                             <div className="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">
@@ -475,21 +569,32 @@ export function PrefixStudioView({
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3">
+                        <td className="py-2.5 px-2">
                           <input
                             type="text"
                             value={font.prefix}
-                            onChange={(e) => onUpdateFontPrefix(font.id, e.target.value)}
-                            placeholder="بدون پیشوند"
+                            onChange={(e) => onUpdateFontAffix(font.id, e.target.value, fontSuffix)}
+                            placeholder="پیشوند"
                             aria-label={`پیشوند فونت ${font.displayName}`}
-                            className="w-28 h-8 px-2 text-xs bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#1D4ED8]"
+                            className="w-24 h-8 px-2 text-xs bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#1D4ED8]"
+                          />
+                        </td>
+
+                        <td className="py-2.5 px-2">
+                          <input
+                            type="text"
+                            value={fontSuffix}
+                            onChange={(e) => onUpdateFontAffix(font.id, font.prefix, e.target.value)}
+                            placeholder="پسوند"
+                            aria-label={`پسوند فونت ${font.displayName}`}
+                            className="w-24 h-8 px-2 text-xs bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#1D4ED8]"
                           />
                         </td>
 
                         <td className="py-2.5 px-3">
                           <div
                             className={`font-mono-code text-xs ${
-                              hasPrefix
+                              tagged
                                 ? 'text-[#1D4ED8] dark:text-[#60A5FA] font-medium'
                                 : 'text-zinc-500 dark:text-zinc-400'
                             }`}
@@ -497,9 +602,14 @@ export function PrefixStudioView({
                           >
                             {newPsDisplay}
                           </div>
-                          {hasPrefix && exportOptions.patchPostScript && (
+                          {tagged && exportOptions.patchPostScript && (
                             <div className="font-mono-code text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5" dir="ltr">
-                              PS: {makePostScriptSafeName(font.prefix, font.sfntMeta?.postScriptName || font.originalFamily.replace(/\s+/g, ''))}
+                              PS:{' '}
+                              {makePostScriptSafeName(
+                                font.prefix,
+                                font.sfntMeta?.postScriptName || font.originalFamily.replace(/\s+/g, ''),
+                                fontSuffix
+                              )}
                             </div>
                           )}
                         </td>
@@ -511,7 +621,7 @@ export function PrefixStudioView({
                                 type="button"
                                 disabled={isExporting}
                                 onClick={() => onApplyNativeSingle(font)}
-                                title={`اعمال مستقیم پیشوند در ویندوز (${font.fileName})`}
+                                title={`اعمال مستقیم در ویندوز (${font.fileName})`}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40"
                               >
                                 <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
@@ -550,7 +660,7 @@ export function PrefixStudioView({
 
                   {filteredFonts.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                      <td colSpan={6} className="py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
                         فونتی در این فیلتر یافت نشد. فایل‌های TTF یا OTF خود را اضافه کنید.
                       </td>
                     </tr>
@@ -561,12 +671,12 @@ export function PrefixStudioView({
           </div>
         </div>
 
-        {/* Secondary Column: Adobe Photoshop Font Menu Live Simulator */}
+        {/* Secondary Column: Adobe Photoshop Font Search Live Simulator */}
         <aside className="xl:col-span-4 bg-white dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-hidden sticky top-20">
           <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                شبیه‌ساز منوی فونت فتوشاپ
+                شبیه‌ساز جستجوی فونت فتوشاپ
               </h2>
               <div className="flex items-center p-0.5 bg-zinc-100 dark:bg-zinc-800 rounded-md text-[11px]">
                 <button
@@ -589,38 +699,71 @@ export function PrefixStudioView({
                       : 'text-zinc-500'
                   }`}
                 >
-                  بعد از پیشوند
+                  بعد از اعمال
                 </button>
               </div>
             </div>
 
             <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-              ببینید پس از نصب فونت‌های خروجی، لیست الفبایی فونت در Photoshop چگونه مرتب می‌شود تا فونت‌های فارسی شما همیشه در دسترس باشند.
+              پسوند یا پیشوند خود را اینجا تایپ کنید تا ببینید در کادر جستجوی فونت Photoshop دقیقاً همین فونت‌ها پیدا می‌شوند:
             </p>
 
             {/* Simulated Photoshop Font Search Input */}
-            <input
-              type="text"
-              value={simSearch}
-              onChange={(e) => setSimSearch(e.target.value)}
-              placeholder="جستجو در منوی فتوشاپ (مثلاً [تیتر] یا ★)..."
-              className="w-full h-8 px-2.5 text-xs bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#1D4ED8]"
-            />
+            <div className="relative">
+              <Search
+                className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={simSearch}
+                onChange={(e) => {
+                  setSimMode('after');
+                  setSimSearch(e.target.value);
+                }}
+                placeholder="جستجو در فتوشاپ (مثلاً FA یا Titr یا تیتر)..."
+                className="w-full h-8 pr-8 pl-2.5 text-xs bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#1D4ED8]"
+              />
+            </div>
+
+            {activeSearchTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-zinc-400">تست سریع:</span>
+                {activeSearchTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => {
+                      setSimMode('after');
+                      setSimSearch(simSearch === tag ? '' : tag);
+                    }}
+                    className={`px-2 py-0.5 rounded border font-mono-code transition-colors cursor-pointer ${
+                      simSearch === tag
+                        ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                        : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-[#1D4ED8]'
+                    }`}
+                    dir="ltr"
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Simulated Dark Adobe Character Panel Dropdown */}
-          <div className="bg-[#232326] text-zinc-200 max-h-[460px] overflow-y-auto divide-y divide-white/5" dir="ltr">
+          <div className="bg-[#232326] text-zinc-200 max-h-[420px] overflow-y-auto divide-y divide-white/5" dir="ltr">
             {photoshopMenuItems.map((item) => (
               <div
                 key={item.id}
                 className={`px-3.5 py-2 flex items-center justify-between gap-3 text-xs ${
-                  item.isPrefixed
+                  item.isTagged
                     ? 'bg-[#1D4ED8]/20 text-white'
                     : 'hover:bg-white/5 text-zinc-300'
                 }`}
               >
                 <div className="min-w-0">
-                  <div className={`truncate font-mono-code text-[11px] ${item.isPrefixed ? 'font-semibold text-blue-200' : ''}`}>
+                  <div className={`truncate font-mono-code text-[11px] ${item.isTagged ? 'font-semibold text-blue-200' : ''}`}>
                     {item.label}
                   </div>
                   <div className="text-[10px] text-zinc-500 truncate">
@@ -636,6 +779,15 @@ export function PrefixStudioView({
                 </span>
               </div>
             ))}
+            {photoshopMenuItems.length === 0 && (
+              <div className="px-4 py-8 text-center text-xs text-zinc-400" dir="rtl">
+                فونتی با عبارت «{simSearch}» در فهرست فعلی وجود ندارد. ابتدا پسوند را به فونت‌ها اعمال کنید.
+              </div>
+            )}
+          </div>
+
+          <div className="px-4 py-3 bg-zinc-50 dark:bg-zinc-900/60 border-t border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            نکته فتوشاپ: اگر هنگام اعمال تغییر، فتوشاپ باز بوده است یک‌بار آن را ببندید و دوباره باز کنید تا با کش تازه، فونت‌ها دقیقاً با پسوند جدید در جستجو نمایش داده شوند.
           </div>
         </aside>
       </div>

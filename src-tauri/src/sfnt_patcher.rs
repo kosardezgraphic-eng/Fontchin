@@ -165,30 +165,99 @@ pub fn format_prefix_with_base(prefix: &str, base: &str, auto_space: bool) -> St
     }
 }
 
-fn make_postscript_safe_name(prefix: &str, original_ps: &str) -> String {
+pub fn format_affixed_name(base: &str, prefix: &str, suffix: &str, auto_space: bool) -> String {
+    let mut result = format_prefix_with_base(prefix, base, auto_space);
+    let trimmed_suffix = suffix.trim();
+    if trimmed_suffix.is_empty() {
+        return result;
+    }
+
+    let starts_joiner = suffix.starts_with(' ')
+        || suffix.starts_with('-')
+        || suffix.starts_with('_')
+        || suffix.starts_with('/')
+        || suffix.starts_with('\\')
+        || suffix.starts_with('|');
+
+    let full_suffix = if suffix.starts_with(' ') {
+        suffix.to_string()
+    } else if !starts_joiner && auto_space {
+        format!(" {}", trimmed_suffix)
+    } else {
+        trimmed_suffix.to_string()
+    };
+
+    if !result.ends_with(&full_suffix) {
+        result.push_str(&full_suffix);
+    }
+    result
+}
+
+fn format_full_name_with_affixes(
+    full_name: &str,
+    subfamily: &str,
+    prefix: &str,
+    suffix: &str,
+    auto_space: bool,
+) -> String {
+    let clean_sub = subfamily.trim();
+    let lower_full = full_name.to_lowercase();
+    let lower_tail = format!(" {}", clean_sub.to_lowercase());
+    if !clean_sub.is_empty()
+        && !clean_sub.eq_ignore_ascii_case("regular")
+        && lower_full.ends_with(&lower_tail)
+        && full_name.len() > clean_sub.len() + 1
+    {
+        let cut = full_name.len() - clean_sub.len() - 1;
+        if full_name.is_char_boundary(cut) {
+            let family_part = &full_name[..cut];
+            return format!(
+                "{} {}",
+                format_affixed_name(family_part, prefix, suffix, auto_space),
+                clean_sub
+            );
+        }
+    }
+    format_affixed_name(full_name, prefix, suffix, auto_space)
+}
+
+fn make_postscript_safe_name(prefix: &str, original_ps: &str, suffix: &str) -> String {
     let ascii_prefix: String = transliterate_to_ascii(prefix)
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(18)
+        .take(14)
         .collect();
 
-    let clean_orig: String = original_ps
+    let ascii_suffix: String = transliterate_to_ascii(suffix)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(14)
+        .collect();
+
+    let mut combined: String = original_ps
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
 
-    if ascii_prefix.is_empty() {
-        return clean_orig.chars().take(63).collect();
+    if combined.is_empty() {
+        combined = "Font".to_string();
     }
-    if clean_orig.starts_with(&format!("{}-", ascii_prefix))
-        || clean_orig.starts_with(&format!("{}_", ascii_prefix))
+
+    if !ascii_prefix.is_empty()
+        && !combined.starts_with(&format!("{}-", ascii_prefix))
+        && !combined.starts_with(&format!("{}_", ascii_prefix))
     {
-        return clean_orig.chars().take(63).collect();
+        combined = format!("{}-{}", ascii_prefix, combined);
     }
-    format!("{}-{}", ascii_prefix, clean_orig)
-        .chars()
-        .take(63)
-        .collect()
+
+    if !ascii_suffix.is_empty()
+        && !combined.ends_with(&format!("-{}", ascii_suffix))
+        && !combined.ends_with(&format!("_{}", ascii_suffix))
+    {
+        combined = format!("{}-{}", combined, ascii_suffix);
+    }
+
+    combined.chars().take(63).collect()
 }
 
 fn parse_tables(data: &[u8]) -> Option<(u32, &'static str, Vec<TableEntry>)> {
@@ -413,13 +482,14 @@ fn build_name_table(format: u16, mut records: Vec<NameRecord>, lang_tags: Vec<Ve
     out
 }
 
-pub fn patch_sfnt_prefix(
+pub fn patch_sfnt_affixes(
     data: &[u8],
     prefix: &str,
+    suffix: &str,
     patch_postscript: bool,
     auto_space: bool,
 ) -> Result<(Vec<u8>, Option<SfntNameMetadata>), String> {
-    if prefix.trim().is_empty() {
+    if prefix.trim().is_empty() && suffix.trim().is_empty() {
         return Ok((data.to_vec(), parse_sfnt_names(data)));
     }
 
@@ -434,13 +504,25 @@ pub fn patch_sfnt_prefix(
     let (format, records, lang_tags) = parse_name_table(&tables[name_idx].data)
         .ok_or_else(|| "خطا در خواندن جدول name فونت.".to_string())?;
 
+    let pref_sub = pick_best_name(&records, 17);
+    let base_sub = pick_best_name(&records, 2);
+    let subfamily = if !pref_sub.is_empty() {
+        pref_sub
+    } else if !base_sub.is_empty() {
+        base_sub
+    } else {
+        "Regular".to_string()
+    };
+
     let mut updated_records: Vec<NameRecord> = records
         .iter()
         .map(|rec| {
-            let is_family_id = matches!(rec.name_id, 1 | 4 | 16 | 21);
+            let is_family_id = matches!(rec.name_id, 1 | 16 | 21);
+            let is_full_id = rec.name_id == 4;
+            let is_unique_id = rec.name_id == 3;
             let is_ps_id = patch_postscript && rec.name_id == 6;
 
-            if !is_family_id && !is_ps_id {
+            if !is_family_id && !is_full_id && !is_unique_id && !is_ps_id {
                 return rec.clone();
             }
 
@@ -449,9 +531,13 @@ pub fn patch_sfnt_prefix(
             };
 
             let next_text = if is_ps_id {
-                make_postscript_safe_name(prefix, &orig_text)
+                make_postscript_safe_name(prefix, &orig_text, suffix)
+            } else if is_unique_id {
+                format_affixed_name(&orig_text, prefix, suffix, auto_space)
+            } else if is_full_id {
+                format_full_name_with_affixes(&orig_text, &subfamily, prefix, suffix, auto_space)
             } else {
-                format_prefix_with_base(prefix, &orig_text, auto_space)
+                format_affixed_name(&orig_text, prefix, suffix, auto_space)
             };
 
             let bytes = if rec.platform_id == 3 || rec.platform_id == 0 {
@@ -472,37 +558,38 @@ pub fn patch_sfnt_prefix(
         })
         .collect();
 
-    // Ensure Windows UTF-16BE records exist for nameID 1 and 4
-    if !updated_records
-        .iter()
-        .any(|r| r.platform_id == 3 && r.name_id == 1)
-    {
-        let base_family = pick_best_name(&records, 1);
-        let base_sub = pick_best_name(&records, 2);
-        let fam = if base_family.is_empty() {
-            "Font".to_string()
-        } else {
-            base_family
-        };
-        let full = if base_sub.is_empty() {
-            fam.clone()
-        } else {
-            format!("{} {}", fam, base_sub)
-        };
-        updated_records.push(NameRecord {
-            platform_id: 3,
-            encoding_id: 1,
-            language_id: 0x0409,
-            name_id: 1,
-            bytes: encode_utf16_be(&format_prefix_with_base(prefix, &fam, auto_space)),
-        });
-        updated_records.push(NameRecord {
-            platform_id: 3,
-            encoding_id: 1,
-            language_id: 0x0409,
-            name_id: 4,
-            bytes: encode_utf16_be(&format_prefix_with_base(prefix, &full, auto_space)),
-        });
+    let base_family_16 = pick_best_name(&records, 16);
+    let base_family_1 = pick_best_name(&records, 1);
+    let base_family = if !base_family_16.is_empty() {
+        base_family_16
+    } else if !base_family_1.is_empty() {
+        base_family_1
+    } else {
+        "Font".to_string()
+    };
+
+    let affixed_family = format_affixed_name(&base_family, prefix, suffix, auto_space);
+    let affixed_full = if subfamily.eq_ignore_ascii_case("regular") {
+        affixed_family.clone()
+    } else {
+        format!("{} {}", affixed_family, subfamily)
+    };
+
+    // Ensure Windows Unicode (platform 3, lang 0x0409) exists for IDs 1, 4, and 16
+    // Adobe Photoshop searches and groups primarily via nameID 16 & nameID 1.
+    for (nid, text) in [(1u16, &affixed_family), (4u16, &affixed_full), (16u16, &affixed_family)] {
+        if !updated_records
+            .iter()
+            .any(|r| r.platform_id == 3 && r.language_id == 0x0409 && r.name_id == nid)
+        {
+            updated_records.push(NameRecord {
+                platform_id: 3,
+                encoding_id: 1,
+                language_id: 0x0409,
+                name_id: nid,
+                bytes: encode_utf16_be(text),
+            });
+        }
     }
 
     tables[name_idx].data = build_name_table(format, updated_records, lang_tags);

@@ -11,7 +11,7 @@ import {
 import { SAMPLE_PHRASES } from '../data/starterFonts';
 import type { CompareLayout, FontItem, SpecimenSettings } from '../types/font';
 import { ensureLocalFontLoaded } from '../utils/fontDb';
-import { formatPrefixWithBase } from '../utils/sfntNamePatcher';
+import { formatAffixedName } from '../utils/sfntNamePatcher';
 
 interface CompareViewProps {
   allFonts: FontItem[];
@@ -389,9 +389,7 @@ export function CompareView({
                   </button>
                   <span className="opacity-35">·</span>
                   <span className="font-mono-code text-[11px] opacity-60" dir="ltr">
-                    {font.prefix.trim()
-                      ? formatPrefixWithBase(font.prefix, font.originalFamily, true)
-                      : font.originalFamily}
+                    {formatAffixedName(font.originalFamily, font.prefix, font.suffix ?? '', true)}
                   </span>
                 </div>
                 <div className="flex items-center gap-1">
@@ -509,9 +507,9 @@ export function CompareView({
                 >
                   ابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی ۰۱۲۳۴۵۶۷۸۹
                 </p>
-                {font.prefix.trim() && (
+                {(font.prefix.trim() || (font.suffix ?? '').trim()) && (
                   <p className="text-[11px] text-[#1D4ED8] dark:text-[#60A5FA] font-mono-code truncate" dir="ltr">
-                    PS: {formatPrefixWithBase(font.prefix, font.originalFamily, true)}
+                    PS: {formatAffixedName(font.originalFamily, font.prefix, font.suffix ?? '', true)}
                   </p>
                 )}
               </div>

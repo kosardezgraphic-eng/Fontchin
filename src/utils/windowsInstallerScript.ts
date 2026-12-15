@@ -68,10 +68,18 @@ export function generateWindowsInstallPs1(items: WindowsInstallManifestItem[]): 
     '  $Installed++',
     '}',
     '',
+    '$AdobeDirs = @((Join-Path $env:LOCALAPPDATA "Adobe\\TypeSupport"), (Join-Path $env:APPDATA "Adobe\\TypeSupport"))',
+    'foreach ($ad in $AdobeDirs) {',
+    '  if (Test-Path $ad) {',
+    '    Get-ChildItem -Path $ad -Filter "AdobeFnt*.lst" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue',
+    '  }',
+    '}',
+    '',
     '$outRes = [UIntPtr]::Zero',
     '[GhalamWinFont]::SendMessageTimeoutW([IntPtr]0xFFFF, 0x001D, [UIntPtr]::Zero, [IntPtr]::Zero, 2, 1500, [ref]$outRes) | Out-Null',
     'Write-Host ""',
     'Write-Host "Done! Installed $Installed fonts with original filenames preserved." -ForegroundColor Cyan',
+    'Write-Host "Adobe font cache refreshed. Restart Photoshop if already open, then search by your prefix or suffix." -ForegroundColor Yellow',
     'Write-Host "Backups saved in: $BackupDir" -ForegroundColor Gray',
   ].join('\r\n');
 }

@@ -7,9 +7,10 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use std::fs;
 use std::process::Command;
 use windows_fonts::{
-    apply_prefix_to_windows_font, get_backup_dir, get_env_info, restore_windows_font,
-    scan_all_windows_fonts, validate_font_path, ApplyPrefixResult, WindowsEnvInfo,
-    WindowsFontEntry,
+    apply_prefix_to_windows_font, get_backup_dir, get_env_info, install_font_to_windows,
+    list_windows_backups, restore_removed_windows_font, restore_windows_font,
+    scan_all_windows_fonts, uninstall_windows_font, validate_font_path, ApplyPrefixResult,
+    WindowsBackupEntry, WindowsEnvInfo, WindowsFontEntry,
 };
 
 #[tauri::command]
@@ -33,15 +34,59 @@ fn read_font_base64(full_path: String) -> Result<String, String> {
 fn apply_windows_prefix(
     full_path: String,
     prefix: String,
+    suffix: Option<String>,
     patch_postscript: bool,
     auto_space: bool,
 ) -> Result<ApplyPrefixResult, String> {
-    apply_prefix_to_windows_font(&full_path, &prefix, patch_postscript, auto_space)
+    apply_prefix_to_windows_font(
+        &full_path,
+        &prefix,
+        suffix.as_deref().unwrap_or(""),
+        patch_postscript,
+        auto_space,
+    )
+}
+
+#[tauri::command]
+fn install_windows_font(
+    file_name: String,
+    bytes_base64: String,
+    prefix: Option<String>,
+    suffix: Option<String>,
+    patch_postscript: bool,
+    auto_space: bool,
+) -> Result<ApplyPrefixResult, String> {
+    let raw = BASE64
+        .decode(bytes_base64)
+        .map_err(|_| "داده باینری فونت نامعتبر است.".to_string())?;
+    install_font_to_windows(
+        &file_name,
+        &raw,
+        prefix.as_deref().unwrap_or(""),
+        suffix.as_deref().unwrap_or(""),
+        patch_postscript,
+        auto_space,
+    )
+}
+
+#[tauri::command]
+fn uninstall_windows_font_cmd(full_path: String) -> Result<String, String> {
+    uninstall_windows_font(&full_path)
+}
+
+#[tauri::command]
+fn list_windows_backups_cmd() -> Vec<WindowsBackupEntry> {
+    list_windows_backups()
 }
 
 #[tauri::command]
 fn restore_windows_font_original(file_name: String) -> Result<String, String> {
     restore_windows_font(&file_name)
+}
+
+#[tauri::command]
+fn restore_removed_windows_font_cmd(file_name: String) -> Result<String, String> {
+    restore_removed_windows_font(&file_name)
 }
 
 #[tauri::command]
@@ -78,7 +123,11 @@ fn main() {
             scan_windows_fonts,
             read_font_base64,
             apply_windows_prefix,
+            install_windows_font,
+            uninstall_windows_font_cmd,
+            list_windows_backups_cmd,
             restore_windows_font_original,
+            restore_removed_windows_font_cmd,
             open_font_in_explorer,
             open_backup_folder,
         ])

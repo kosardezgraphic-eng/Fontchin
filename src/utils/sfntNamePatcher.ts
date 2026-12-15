@@ -58,19 +58,76 @@ export function formatPrefixWithBase(prefix: string, baseName: string, autoSpace
   return `${fullPrefix}${baseName}`;
 }
 
-export function makePostScriptSafeName(prefix: string, originalPs: string): string {
+export function formatAffixedName(
+  baseName: string,
+  prefix = '',
+  suffix = '',
+  autoSpace = true
+): string {
+  let result = formatPrefixWithBase(prefix, baseName, autoSpace);
+  const cleanSuffix = suffix.trim();
+  if (!cleanSuffix) return result;
+
+  const startsWithJoiner = /^[\s\-_\/\\|]/.test(suffix);
+  const sep = startsWithJoiner ? (suffix.startsWith(' ') ? ' ' : '') : autoSpace ? ' ' : '';
+  const fullSuffix = suffix.startsWith(' ') ? suffix : `${sep}${cleanSuffix}`;
+
+  if (result.endsWith(fullSuffix)) {
+    return result;
+  }
+  result = `${result}${fullSuffix}`;
+  return result;
+}
+
+export function formatFullNameWithAffixes(
+  fullName: string,
+  subfamily: string,
+  prefix = '',
+  suffix = '',
+  autoSpace = true
+): string {
+  const cleanSub = subfamily.trim();
+  if (
+    cleanSub &&
+    cleanSub.toLowerCase() !== 'regular' &&
+    fullName.toLowerCase().endsWith(` ${cleanSub.toLowerCase()}`)
+  ) {
+    const familyPart = fullName.slice(0, fullName.length - cleanSub.length - 1);
+    return `${formatAffixedName(familyPart, prefix, suffix, autoSpace)} ${cleanSub}`;
+  }
+  return formatAffixedName(fullName, prefix, suffix, autoSpace);
+}
+
+export function makePostScriptSafeName(
+  prefix: string,
+  originalPs: string,
+  suffix = ''
+): string {
   const asciiPrefix = transliterateToAscii(prefix)
     .replace(/[^A-Za-z0-9\-_]/g, '')
-    .slice(0, 18);
+    .slice(0, 14);
+  const asciiSuffix = transliterateToAscii(suffix)
+    .replace(/[^A-Za-z0-9\-_]/g, '')
+    .slice(0, 14);
 
-  const cleanOriginal = originalPs.replace(/[^A-Za-z0-9\-_]/g, '');
-  if (!asciiPrefix) {
-    return cleanOriginal.slice(0, 63);
+  let combined = originalPs.replace(/[^A-Za-z0-9\-_]/g, '') || 'Font';
+
+  if (
+    asciiPrefix &&
+    !combined.startsWith(`${asciiPrefix}-`) &&
+    !combined.startsWith(`${asciiPrefix}_`)
+  ) {
+    combined = `${asciiPrefix}-${combined}`;
   }
-  if (cleanOriginal.startsWith(`${asciiPrefix}-`) || cleanOriginal.startsWith(`${asciiPrefix}_`)) {
-    return cleanOriginal.slice(0, 63);
+
+  if (
+    asciiSuffix &&
+    !combined.endsWith(`-${asciiSuffix}`) &&
+    !combined.endsWith(`_${asciiSuffix}`)
+  ) {
+    combined = `${combined}-${asciiSuffix}`;
   }
-  const combined = `${asciiPrefix}-${cleanOriginal}`;
+
   return combined.slice(0, 63);
 }
 
@@ -402,19 +459,24 @@ function buildNameTableBytes(
 /**
  * Losslessly patches ONLY the OpenType `name` table inside a `.ttf` or `.otf` font
  * so software like Photoshop, Illustrator, InDesign, Figma, and Windows/macOS display
- * the font with the chosen prefix — while keeping all Persian GSUB/GPOS shaping tables
- * untouched and preserving the exact original file name on export.
+ * and search the font by the chosen prefix and/or suffix — while keeping all Persian
+ * GSUB/GPOS shaping tables untouched and preserving the exact original file name on export.
+ *
+ * Also updates nameID 3 (Unique ID), nameID 6 (PostScript Name), and nameID 16
+ * (Typographic Family) so Adobe CoolType never hides the tagged font due to duplicate IDs.
  */
 export function patchSfntDisplayPrefix(
   buffer: ArrayBuffer,
   prefix: string,
-  options: PrefixExportOptions
+  options: PrefixExportOptions,
+  suffix = ''
 ): {
   patchedBuffer: ArrayBuffer;
   verifiedMeta: SfntNameMetadata | null;
 } {
   const cleanPrefix = prefix.trim();
-  if (!cleanPrefix) {
+  const cleanSuffix = suffix.trim();
+  if (!cleanPrefix && !cleanSuffix) {
     return {
       patchedBuffer: buffer.slice(0),
       verifiedMeta: parseSfntNames(buffer),
@@ -436,12 +498,19 @@ export function patchSfntDisplayPrefix(
     throw new Error('خطا در خواندن جدول نام فونت.');
   }
 
-  const FAMILY_NAME_IDS = new Set([1, 4, 16, 21]);
-  const updatedRecords: RawNameRecord[] = parsedName.records.map((rec) => {
-    const shouldPatchFamily = FAMILY_NAME_IDS.has(rec.nameID);
-    const shouldPatchPs = options.patchPostScript && rec.nameID === 6;
+  const subfamily =
+    pickBestName(parsedName.records, 17) ||
+    pickBestName(parsedName.records, 2) ||
+    'Regular';
 
-    if (!shouldPatchFamily && !shouldPatchPs) {
+  const FAMILY_NAME_IDS = new Set([1, 16, 21]);
+  const updatedRecords: RawNameRecord[] = parsedName.records.map((rec) => {
+    const isFamily = FAMILY_NAME_IDS.has(rec.nameID);
+    const isFull = rec.nameID === 4;
+    const isUnique = rec.nameID === 3;
+    const isPs = options.patchPostScript && rec.nameID === 6;
+
+    if (!isFamily && !isFull && !isUnique && !isPs) {
       return rec;
     }
 
@@ -451,10 +520,20 @@ export function patchSfntDisplayPrefix(
     }
 
     let newText = originalText;
-    if (shouldPatchPs) {
-      newText = makePostScriptSafeName(prefix, originalText);
-    } else if (shouldPatchFamily) {
-      newText = formatPrefixWithBase(prefix, originalText, options.autoSpace);
+    if (isPs) {
+      newText = makePostScriptSafeName(prefix, originalText, suffix);
+    } else if (isUnique) {
+      newText = formatAffixedName(originalText, prefix, suffix, options.autoSpace);
+    } else if (isFull) {
+      newText = formatFullNameWithAffixes(
+        originalText,
+        subfamily,
+        prefix,
+        suffix,
+        options.autoSpace
+      );
+    } else if (isFamily) {
+      newText = formatAffixedName(originalText, prefix, suffix, options.autoSpace);
     }
 
     if (rec.platformID === 3 || rec.platformID === 0) {
@@ -466,30 +545,35 @@ export function patchSfntDisplayPrefix(
     return rec;
   });
 
-  // Ensure Windows Unicode (platformID 3, encodingID 1, languageID 0x0409) exists for IDs 1 & 4
-  const hasWinFamily = updatedRecords.some(
-    (r) => r.platformID === 3 && r.nameID === 1
+  const baseFamily =
+    pickBestName(parsedName.records, 16) ||
+    pickBestName(parsedName.records, 1) ||
+    'Font';
+  const affixedFamily = formatAffixedName(baseFamily, prefix, suffix, options.autoSpace);
+
+  // Ensure Windows Unicode (platformID 3, encodingID 1, languageID 0x0409) exists for IDs 1, 4, and 16
+  // Adobe Photoshop prioritizes nameID 16 (Typographic Family) for display & search.
+  const ensureWinRecord = (nameID: number, text: string) => {
+    const exists = updatedRecords.some(
+      (r) => r.platformID === 3 && r.languageID === 0x0409 && r.nameID === nameID
+    );
+    if (!exists) {
+      updatedRecords.push({
+        platformID: 3,
+        encodingID: 1,
+        languageID: 0x0409,
+        nameID,
+        bytes: encodeUtf16BE(text),
+      });
+    }
+  };
+
+  ensureWinRecord(1, affixedFamily);
+  ensureWinRecord(
+    4,
+    subfamily.toLowerCase() === 'regular' ? affixedFamily : `${affixedFamily} ${subfamily}`
   );
-  if (!hasWinFamily) {
-    const baseFamily = pickBestName(parsedName.records, 1) || 'Font';
-    const baseSub = pickBestName(parsedName.records, 2) || 'Regular';
-    updatedRecords.push({
-      platformID: 3,
-      encodingID: 1,
-      languageID: 0x0409,
-      nameID: 1,
-      bytes: encodeUtf16BE(formatPrefixWithBase(prefix, baseFamily, options.autoSpace)),
-    });
-    updatedRecords.push({
-      platformID: 3,
-      encodingID: 1,
-      languageID: 0x0409,
-      nameID: 4,
-      bytes: encodeUtf16BE(
-        formatPrefixWithBase(prefix, `${baseFamily} ${baseSub}`.trim(), options.autoSpace)
-      ),
-    });
-  }
+  ensureWinRecord(16, affixedFamily);
 
   const newNameData = buildNameTableBytes(
     parsedName.format,

@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import type { FontCategory, FontItem } from '../types/font';
 import { ensureLocalFontLoaded } from '../utils/fontDb';
-import { formatPrefixWithBase } from '../utils/sfntNamePatcher';
+import { formatAffixedName } from '../utils/sfntNamePatcher';
 
 interface FontSpecimenCardProps {
   font: FontItem;
@@ -26,7 +26,7 @@ interface FontSpecimenCardProps {
   onToggleCompare: (id: string) => void;
   onToggleBatchSelect: (id: string) => void;
   onInspect: (id: string) => void;
-  onQuickPrefixUpdate: (id: string, prefix: string) => void;
+  onQuickAffixUpdate: (id: string, prefix: string, suffix: string) => void;
   onExportSingle: (font: FontItem) => void;
 }
 
@@ -45,14 +45,15 @@ export const FontSpecimenCard = memo(function FontSpecimenCard({
   onToggleCompare,
   onToggleBatchSelect,
   onInspect,
-  onQuickPrefixUpdate,
+  onQuickAffixUpdate,
   onExportSingle,
 }: FontSpecimenCardProps) {
   const cardRef = useRef<HTMLElement>(null);
   const needsBinaryLoad = font.source === 'uploaded' || font.source === 'windows';
   const [fontReady, setFontReady] = useState(!needsBinaryLoad);
-  const [editingPrefix, setEditingPrefix] = useState(false);
+  const [editingAffix, setEditingAffix] = useState(false);
   const [prefixDraft, setPrefixDraft] = useState(font.prefix);
+  const [suffixDraft, setSuffixDraft] = useState(font.suffix ?? '');
 
   // Lazy load uploaded & native Windows binary fonts strictly when entering viewport
   useEffect(() => {
@@ -81,8 +82,9 @@ export const FontSpecimenCard = memo(function FontSpecimenCard({
     .filter(Boolean)
     .join(' / ');
 
-  const photoshopName = font.prefix.trim()
-    ? formatPrefixWithBase(font.prefix, font.originalFamily, true)
+  const hasAffix = font.prefix.trim().length > 0 || (font.suffix ?? '').trim().length > 0;
+  const photoshopName = hasAffix
+    ? formatAffixedName(font.originalFamily, font.prefix, font.suffix ?? '', true)
     : font.originalFamily;
 
   const effectiveWeight = font.weights.includes(fontWeight)
@@ -94,10 +96,10 @@ export const FontSpecimenCard = memo(function FontSpecimenCard({
       ? sampleText
       : 'طراحی خوب، یعنی نظم بخشیدن به زیبایی در سکوت حروف.';
 
-  const handleSaveInlinePrefix = (e: React.FormEvent) => {
+  const handleSaveInlineAffix = (e: React.FormEvent) => {
     e.preventDefault();
-    onQuickPrefixUpdate(font.id, prefixDraft);
-    setEditingPrefix(false);
+    onQuickAffixUpdate(font.id, prefixDraft, suffixDraft);
+    setEditingAffix(false);
   };
 
   return (
@@ -169,7 +171,7 @@ export const FontSpecimenCard = memo(function FontSpecimenCard({
               )}
             </div>
 
-            {font.prefix.trim().length > 0 && (
+            {hasAffix && (
               <div className="mt-0.5 text-[11px] text-[#1D4ED8] dark:text-[#60A5FA] flex items-center gap-1.5">
                 <span className="text-zinc-400 dark:text-zinc-500">نمایش در فتوشاپ:</span>
                 <span className="font-mono-code font-medium" dir="ltr">
@@ -186,17 +188,18 @@ export const FontSpecimenCard = memo(function FontSpecimenCard({
             type="button"
             onClick={() => {
               setPrefixDraft(font.prefix);
-              setEditingPrefix((v) => !v);
+              setSuffixDraft(font.suffix ?? '');
+              setEditingAffix((v) => !v);
             }}
-            title="ویرایش سریع پیشوند نمایشی فتوشاپ"
+            title="ویرایش سریع پیشوند و پسوند نمایشی فتوشاپ"
             className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              font.prefix.trim()
+              hasAffix
                 ? 'text-[#1D4ED8] dark:text-[#60A5FA] bg-[#1D4ED8]/8 dark:bg-[#3B82F6]/15 hover:bg-[#1D4ED8]/15'
                 : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100'
             }`}
           >
             <Tag className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{font.prefix.trim() ? 'پیشوند' : 'افزودن پیشوند'}</span>
+            <span>{hasAffix ? 'تگ فتوشاپ' : 'پیشوند / پسوند'}</span>
           </button>
 
           <button
@@ -258,42 +261,48 @@ export const FontSpecimenCard = memo(function FontSpecimenCard({
         </div>
       </div>
 
-      {/* Inline Quick Prefix Editor */}
-      {editingPrefix && (
+      {/* Inline Quick Prefix & Suffix Editor */}
+      {editingAffix && (
         <form
-          onSubmit={handleSaveInlinePrefix}
+          onSubmit={handleSaveInlineAffix}
           className="mt-3 p-3 rounded-lg bg-zinc-50 dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center gap-2"
         >
-          <span className="text-xs text-zinc-600 dark:text-zinc-400 shrink-0">
-            پیشوند فتوشاپ:
-          </span>
           <input
             type="text"
             value={prefixDraft}
             onChange={(e) => setPrefixDraft(e.target.value)}
-            placeholder="مثلاً [تیتر] یا ★ یا #FA_"
-            className="flex-1 min-w-[160px] h-8 px-2.5 text-xs bg-white dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#1D4ED8]"
+            placeholder="پیشوند ابتدا (مثلاً [FA])"
+            aria-label="پیشوند نمایشی"
+            className="w-40 h-8 px-2.5 text-xs bg-white dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#1D4ED8]"
+          />
+          <input
+            type="text"
+            value={suffixDraft}
+            onChange={(e) => setSuffixDraft(e.target.value)}
+            placeholder="پسوند انتها (مثلاً - FA یا [تیتر])"
+            aria-label="پسوند نمایشی"
+            className="w-48 h-8 px-2.5 text-xs bg-white dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#1D4ED8]"
             autoFocus
           />
           <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono-code" dir="ltr">
-            → {prefixDraft.trim() ? formatPrefixWithBase(prefixDraft, font.originalFamily, true) : font.originalFamily}
+            → {formatAffixedName(font.originalFamily, prefixDraft, suffixDraft, true)}
           </span>
           <div className="flex items-center gap-1.5 mr-auto">
-            {font.prefix && (
+            {hasAffix && (
               <button
                 type="button"
                 onClick={() => {
-                  onQuickPrefixUpdate(font.id, '');
-                  setEditingPrefix(false);
+                  onQuickAffixUpdate(font.id, '', '');
+                  setEditingAffix(false);
                 }}
                 className="px-2.5 py-1 text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-md cursor-pointer"
               >
-                حذف پیشوند
+                حذف تگ‌ها
               </button>
             )}
             <button
               type="button"
-              onClick={() => setEditingPrefix(false)}
+              onClick={() => setEditingAffix(false)}
               className="px-2.5 py-1 text-xs text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
             >
               بستن

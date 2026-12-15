@@ -1,18 +1,21 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Columns2,
   Download,
   FileCheck2,
   FolderOpen,
+  HardDriveDownload,
   Monitor,
+  Pencil,
   RotateCcw,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
 import type { FontCategory, FontItem, PrefixExportOptions } from '../types/font';
-import { formatPrefixWithBase, makePostScriptSafeName } from '../utils/sfntNamePatcher';
+import { formatAffixedName, makePostScriptSafeName } from '../utils/sfntNamePatcher';
 
 interface FontInspectorDrawerProps {
   font: FontItem | null;
@@ -23,12 +26,15 @@ interface FontInspectorDrawerProps {
   exportOptions: PrefixExportOptions;
   isExporting: boolean;
   onClose: () => void;
-  onUpdatePrefix: (id: string, prefix: string) => void;
+  onUpdateAffix: (id: string, prefix: string, suffix: string) => void;
+  onUpdateFontDetails: (id: string, patch: { displayName?: string; note?: string }) => void;
   onToggleCategory: (fontId: string, catId: string) => void;
   onToggleFavorite: (id: string) => void;
   onToggleCompare: (id: string) => void;
   onDeleteFont: (id: string) => void;
   onExportSingle: (font: FontItem) => void;
+  onInstallToWindows: (font: FontItem) => void;
+  onUninstallWindowsFont: (font: FontItem) => void;
   onApplyNativeWindows: (font: FontItem) => void;
   onRestoreNativeWindows: (font: FontItem) => void;
   onOpenInExplorer: (fullPath: string) => void;
@@ -45,22 +51,33 @@ export function FontInspectorDrawer({
   exportOptions,
   isExporting,
   onClose,
-  onUpdatePrefix,
+  onUpdateAffix,
+  onUpdateFontDetails,
   onToggleCategory,
   onToggleFavorite,
   onToggleCompare,
   onDeleteFont,
   onExportSingle,
+  onInstallToWindows,
+  onUninstallWindowsFont,
   onApplyNativeWindows,
   onRestoreNativeWindows,
   onOpenInExplorer,
 }: FontInspectorDrawerProps) {
   const [prefixInput, setPrefixInput] = useState(font?.prefix ?? '');
+  const [suffixInput, setSuffixInput] = useState(font?.suffix ?? '');
+  const [displayNameInput, setDisplayNameInput] = useState(font?.displayName ?? '');
+  const [noteInput, setNoteInput] = useState(font?.note ?? '');
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
   const [lastFontId, setLastFontId] = useState(font?.id ?? '');
 
   if (font && font.id !== lastFontId) {
     setLastFontId(font.id);
     setPrefixInput(font.prefix);
+    setSuffixInput(font.suffix ?? '');
+    setDisplayNameInput(font.displayName);
+    setNoteInput(font.note ?? '');
+    setConfirmUninstall(false);
   }
 
   if (!font) return null;
@@ -70,14 +87,22 @@ export function FontInspectorDrawer({
       ? sampleText
       : 'طراحی خوب، یعنی نظم بخشیدن به زیبایی در سکوت حروف.';
 
-  const patchedFamily = prefixInput.trim()
-    ? formatPrefixWithBase(prefixInput, font.originalFamily, exportOptions.autoSpace)
-    : font.originalFamily;
+  const patchedFamily = formatAffixedName(
+    font.originalFamily,
+    prefixInput,
+    suffixInput,
+    exportOptions.autoSpace
+  );
 
   const canExport =
     (font.source === 'uploaded' || font.source === 'windows' || Boolean(font.binaryUrl)) &&
     (font.format === 'ttf' || font.format === 'otf');
-  const canApplyDirectWindows = isNativeWindows && font.source === 'windows' && Boolean(font.windowsPath);
+  const canApplyDirectWindows =
+    isNativeWindows && font.source === 'windows' && Boolean(font.windowsPath);
+  const canInstallToWindows =
+    font.source !== 'windows' &&
+    (font.format === 'ttf' || font.format === 'otf') &&
+    (font.source === 'uploaded' || Boolean(font.binaryUrl));
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -103,6 +128,12 @@ export function FontInspectorDrawer({
                 <>
                   <span>·</span>
                   <span>{(font.fileSize / 1024).toFixed(0)} KB</span>
+                </>
+              )}
+              {font.source === 'windows' && font.windowsScope && (
+                <>
+                  <span>·</span>
+                  <span>{font.windowsScope === 'system' ? 'Windows System' : 'Windows User'}</span>
                 </>
               )}
             </div>
@@ -131,14 +162,14 @@ export function FontInspectorDrawer({
             >
               <Star className="w-4 h-4" fill={font.favorite ? 'currentColor' : 'none'} />
             </button>
-            {font.source !== 'builtin' && (
+            {font.source !== 'builtin' && font.source !== 'windows' && (
               <button
                 type="button"
                 onClick={() => {
                   onDeleteFont(font.id);
                   onClose();
                 }}
-                aria-label="حذف فونت"
+                aria-label="حذف فونت از کتابخانه"
                 title="حذف از کتابخانه"
                 className="p-2 text-zinc-400 hover:text-red-600 rounded-md cursor-pointer"
               >
@@ -158,37 +189,57 @@ export function FontInspectorDrawer({
 
         {/* Body */}
         <div className="p-6 space-y-7 flex-1">
-          {/* Photoshop Prefix Editor */}
+          {/* Photoshop Prefix & Suffix Editor */}
           <section className="space-y-3">
             <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-              پیشوند نمایشی در فتوشاپ و نرم‌افزارهای گرافیکی
+              پیشوند و پسوند جستجو در فتوشاپ و ایلاستریتور
             </h3>
 
             <div className="p-4 rounded-xl bg-zinc-50 dark:bg-[#19191F] border border-zinc-200 dark:border-zinc-800 space-y-3">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={prefixInput}
-                  onChange={(e) => {
-                    setPrefixInput(e.target.value);
-                    onUpdatePrefix(font.id, e.target.value);
-                  }}
-                  placeholder="مثلاً [تیتر] یا ★ یا #FA_"
-                  className="flex-1 h-9 px-3 text-xs bg-white dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:border-[#1D4ED8]"
-                />
-                {prefixInput && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] text-zinc-500 block mb-1">پیشوند (ابتدای نام)</label>
+                  <input
+                    type="text"
+                    value={prefixInput}
+                    onChange={(e) => {
+                      setPrefixInput(e.target.value);
+                      onUpdateAffix(font.id, e.target.value, suffixInput);
+                    }}
+                    placeholder="مثلاً [FA] یا ★"
+                    className="w-full h-9 px-3 text-xs bg-white dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-zinc-500 block mb-1">پسوند (انتهای نام)</label>
+                  <input
+                    type="text"
+                    value={suffixInput}
+                    onChange={(e) => {
+                      setSuffixInput(e.target.value);
+                      onUpdateAffix(font.id, prefixInput, e.target.value);
+                    }}
+                    placeholder="مثلاً - FA یا - Titr یا [تیتر]"
+                    className="w-full h-9 px-3 text-xs bg-white dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                </div>
+              </div>
+
+              {(prefixInput || suffixInput) && (
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => {
                       setPrefixInput('');
-                      onUpdatePrefix(font.id, '');
+                      setSuffixInput('');
+                      onUpdateAffix(font.id, '', '');
                     }}
-                    className="px-2.5 h-9 text-xs text-zinc-500 hover:text-red-600 border border-zinc-200 dark:border-zinc-700 rounded-lg cursor-pointer"
+                    className="text-[11px] text-zinc-500 hover:text-red-600 cursor-pointer"
                   >
-                    حذف
+                    پاک کردن پیشوند و پسوند
                   </button>
-                )}
-              </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3 pt-1 text-xs">
                 <div>
@@ -199,7 +250,7 @@ export function FontInspectorDrawer({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[11px] text-zinc-400 block">نام نمایشی در فتوشاپ</span>
+                  <span className="text-[11px] text-zinc-400 block">نام قابل جستجو در فتوشاپ</span>
                   <span className="font-mono-code font-semibold text-[#1D4ED8] dark:text-[#60A5FA] block mt-0.5 truncate" dir="ltr">
                     {patchedFamily}
                   </span>
@@ -207,7 +258,7 @@ export function FontInspectorDrawer({
               </div>
 
               {canApplyDirectWindows ? (
-                <div className="space-y-2">
+                <div className="space-y-2 pt-1">
                   <button
                     type="button"
                     disabled={isExporting}
@@ -218,10 +269,10 @@ export function FontInspectorDrawer({
                     <span>
                       {isExporting
                         ? 'در حال اعمال روی ویندوز...'
-                        : 'اعمال مستقیم پیشوند در ویندوز و بروزرسانی فتوشاپ'}
+                        : 'اعمال مستقیم پیشوند/پسوند در ویندوز و فتوشاپ'}
                     </span>
                   </button>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {font.hasWindowsBackup && (
                       <button
                         type="button"
@@ -244,24 +295,128 @@ export function FontInspectorDrawer({
                       </button>
                     )}
                   </div>
+
+                  {/* Safe Uninstall from Windows (with 2-step inline confirmation) */}
+                  <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                    {!confirmUninstall ? (
+                      <button
+                        type="button"
+                        disabled={isExporting}
+                        onClick={() => setConfirmUninstall(true)}
+                        className="w-full h-8 inline-flex items-center justify-center gap-1.5 text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 border border-red-200/80 dark:border-red-900/60 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>حذف کامل این فونت از ویندوز (با بکاپ خودکار)</span>
+                      </button>
+                    ) : (
+                      <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 space-y-2.5">
+                        <div className="flex items-start gap-2 text-xs text-red-800 dark:text-red-300">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <p className="leading-relaxed">
+                            فونت «{font.fileName}» از ویندوز و رجیستری حذف می‌شود. قبل از حذف، یک نسخه بکاپ در بخش پشتیبان‌گیری ذخیره می‌شود تا هر زمان خواستید برگردانید.
+                          </p>
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmUninstall(false)}
+                            className="h-7 px-3 text-xs text-zinc-700 dark:text-zinc-200 bg-white dark:bg-[#131317] border border-zinc-200 dark:border-zinc-700 rounded-md cursor-pointer"
+                          >
+                            انصراف
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isExporting}
+                            onClick={() => {
+                              setConfirmUninstall(false);
+                              onUninstallWindowsFont(font);
+                            }}
+                            className="h-7 px-3 text-xs font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-45 rounded-md cursor-pointer"
+                          >
+                            بله، از ویندوز حذف شود
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ) : (
-                canExport && (
-                  <button
-                    type="button"
-                    disabled={isExporting}
-                    onClick={() => onExportSingle(font)}
-                    className="w-full h-9 inline-flex items-center justify-center gap-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-45 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>
-                      {isExporting
-                        ? 'در حال تولید فایل...'
-                        : `دانلود ${font.fileName} با پیشوند فتوشاپ`}
-                    </span>
-                  </button>
-                )
+                <div className="space-y-2 pt-1">
+                  {canInstallToWindows && (
+                    <button
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => onInstallToWindows(font)}
+                      className="w-full h-9 inline-flex items-center justify-center gap-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-45 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <HardDriveDownload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {isExporting
+                          ? 'در حال نصب...'
+                          : isNativeWindows
+                            ? 'نصب مستقیم در ویندوز (همراه با پیشوند/پسوند)'
+                            : 'دانلود بسته نصب یک‌کلیک ویندوز (.bat + فونت)'}
+                      </span>
+                    </button>
+                  )}
+
+                  {canExport && (
+                    <button
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => onExportSingle(font)}
+                      className="w-full h-9 inline-flex items-center justify-center gap-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-45 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {isExporting
+                          ? 'در حال تولید فایل...'
+                          : `دانلود ${font.fileName} با پیشوند/پسوند فتوشاپ`}
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
+            </div>
+          </section>
+
+          {/* Editable Font Identity & Designer Note */}
+          <section className="space-y-2.5">
+            <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+              <Pencil className="w-3.5 h-3.5" />
+              <span>ویرایش نام نمایشی و یادداشت</span>
+            </h3>
+            <div className="p-4 rounded-xl bg-zinc-50 dark:bg-[#19191F] border border-zinc-200 dark:border-zinc-800 space-y-3">
+              <div>
+                <label className="text-[11px] text-zinc-500 block mb-1">
+                  نام نمایشی در کتابخانه قلم‌چین
+                </label>
+                <input
+                  type="text"
+                  value={displayNameInput}
+                  onChange={(e) => {
+                    setDisplayNameInput(e.target.value);
+                    onUpdateFontDetails(font.id, { displayName: e.target.value });
+                  }}
+                  placeholder={font.originalFamily}
+                  className="w-full h-9 px-3 text-xs bg-white dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:border-[#1D4ED8]"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-zinc-500 block mb-1">
+                  یادداشت طراح (پروژه، کاربرد، نام مشتری و...)
+                </label>
+                <textarea
+                  rows={2}
+                  value={noteInput}
+                  onChange={(e) => {
+                    setNoteInput(e.target.value);
+                    onUpdateFontDetails(font.id, { note: e.target.value });
+                  }}
+                  placeholder="مثلاً مناسب پوسترهای تبلیغاتی، هویت بصری برند الف..."
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:border-[#1D4ED8] resize-none"
+                />
+              </div>
             </div>
           </section>
 
@@ -361,8 +516,12 @@ export function FontInspectorDrawer({
                 <div className="px-3.5 py-2.5 flex justify-between gap-4">
                   <dt className="text-zinc-500">PostScript (nameID 6)</dt>
                   <dd className="font-mono-code text-zinc-900 dark:text-zinc-100" dir="ltr">
-                    {prefixInput.trim() && exportOptions.patchPostScript
-                      ? makePostScriptSafeName(prefixInput, font.sfntMeta.postScriptName || font.originalFamily)
+                    {(prefixInput.trim() || suffixInput.trim()) && exportOptions.patchPostScript
+                      ? makePostScriptSafeName(
+                          prefixInput,
+                          font.sfntMeta.postScriptName || font.originalFamily,
+                          suffixInput
+                        )
                       : font.sfntMeta.postScriptName || '—'}
                   </dd>
                 </div>

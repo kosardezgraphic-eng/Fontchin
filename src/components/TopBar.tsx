@@ -19,7 +19,7 @@ export function TopBar({
   const navItems: { id: WorkspaceView; label: string; count?: number }[] = [
     { id: 'library', label: 'کتابخانه فونت' },
     { id: 'compare', label: 'مقایسه همزمان', count: compareCount },
-    { id: 'prefix', label: 'استودیو پیشوند', count: prefixedCount },
+    { id: 'prefix', label: 'پیشوند و پسوند', count: prefixedCount },
   ];
 
   return (

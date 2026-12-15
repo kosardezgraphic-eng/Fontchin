@@ -130,3 +130,109 @@ export function triggerFileDownload(blob: Blob, fileName: string): void {
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
+
+async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('مرورگر شما از باز کردن فایل ZIP فشرده پشتیبانی نمی‌کند. از بکاپ اصلی قلم‌چین استفاده کنید.');
+  }
+  const ds = new DecompressionStream('deflate-raw');
+  const writer = ds.writable.getWriter();
+  const copy = new Uint8Array(compressed.byteLength);
+  copy.set(compressed);
+  await writer.write(copy);
+  await writer.close();
+
+  const reader = ds.readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  }
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, pos);
+    pos += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Extracts files from a ZIP archive (supports STORE method 0 and DEFLATE method 8).
+ */
+export async function extractZipArchive(
+  buffer: ArrayBuffer
+): Promise<Map<string, Uint8Array>> {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  const decoder = new TextDecoder('utf-8');
+  const entries = new Map<string, Uint8Array>();
+
+  if (bytes.byteLength < 22) {
+    throw new Error('فایل ZIP معتبر نیست یا آسیب دیده است.');
+  }
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the end
+  const maxScan = Math.min(bytes.byteLength, 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.byteLength - 22; i >= bytes.byteLength - maxScan; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+
+  if (eocdOffset === -1) {
+    throw new Error('ساختار فهرست فایل ZIP یافت نشد.');
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const centralDirOffset = view.getUint32(eocdOffset + 16, true);
+
+  let cursor = centralDirOffset;
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (cursor + 46 > bytes.byteLength) break;
+    if (view.getUint32(cursor, true) !== 0x02014b50) break;
+
+    const method = view.getUint16(cursor + 10, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const localHeaderOffset = view.getUint32(cursor + 42, true);
+
+    const nameBytes = bytes.subarray(cursor + 46, cursor + 46 + nameLen);
+    const fileName = decoder.decode(nameBytes).replace(/\\/g, '/');
+
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    // Skip directory entries
+    if (fileName.endsWith('/')) continue;
+
+    if (localHeaderOffset + 30 > bytes.byteLength) continue;
+    if (view.getUint32(localHeaderOffset, true) !== 0x04034b50) continue;
+
+    const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+
+    if (dataEnd > bytes.byteLength) continue;
+
+    const rawSlice = bytes.slice(dataStart, dataEnd);
+    if (method === 0) {
+      entries.set(fileName, rawSlice);
+    } else if (method === 8) {
+      const inflated = await inflateRawBytes(rawSlice);
+      entries.set(fileName, inflated);
+    }
+  }
+
+  return entries;
+}
+
