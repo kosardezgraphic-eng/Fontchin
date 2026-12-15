@@ -37,7 +37,7 @@ jobs:
           workspaces: './src-tauri -> target'
 
       - name: Install Node dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Verify TypeScript & Vite build
         run: |
